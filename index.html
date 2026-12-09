@@ -40,7 +40,10 @@
       <div class="brand">
         <span class="brand-badge">3D</span>
         <span>Banana3D Studio</span>
-        <span class="brand-sub" data-i18n="brandSub">放进三张图 · 秒变实时 3D 交互场景</span>
+      </div>
+      <div class="scene-switcher" id="scene-switcher">
+        <button class="scene-tab active" data-scene="hk">🏙️ 香港 GTA VI</button>
+        <button class="scene-tab" data-scene="soho">✨ 望京 SOHO · 昼夜</button>
       </div>
     </div>
 
@@ -81,6 +84,10 @@
         <div class="section-title">
           <span data-i18n="secGeoMorph">双深度 / 3D 立体与校准</span>
           <span class="ctrl-val" id="val-portal">0%</span>
+        </div>
+        <div class="ctrl-row" id="row-daynight" style="display:none;">
+          <div class="ctrl-head"><span data-i18n="lblDayNight">☀️ 白天 ⇄ 🌅 黄昏 ⇄ 🌙 夜景</span><span class="ctrl-val" id="val-daynight">100%</span></div>
+          <input id="sl-daynight" type="range" min="0" max="100" value="100" />
         </div>
         <div class="ctrl-row" id="row-portal-morph">
           <div class="ctrl-head"><span data-i18n="lblPortal">主深度 ⇄ 第二深度（3D 破屏）</span></div>

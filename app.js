@@ -231,6 +231,7 @@ const PRESETS = {
 
 const DEMO_ASSETS = {
   photo: "./assets/demo/photo.webp",
+  photoAlt: "./assets/demo/photo.webp",
   depthPhys: "./assets/demo/depth_physical_rg16.png",
   depthPortal: "./assets/demo/depth_portal_rg16.png",
   normPhys: "./assets/demo/normals_physical.webp",
@@ -243,6 +244,23 @@ const DEMO_ASSETS = {
   bgDepthPhys: "./assets/demo/bg_depth_phys_rg16.png",
   bgPhotoPortal: "./assets/demo/bg_photo_portal.webp",
   bgDepthPortal: "./assets/demo/bg_depth_portal_rg16.png",
+};
+
+const SOHO_ASSETS = {
+  photo: "./assets/soho/photo_day.webp",
+  photoAlt: "./assets/soho/photo_night.webp",
+  depthPhys: "./assets/soho/depth_rg16.png",
+  depthPortal: "./assets/soho/depth_rg16.png",
+  normPhys: "./assets/soho/normals.webp",
+  normPortal: "./assets/soho/normals.webp",
+  pbrMask: "./assets/soho/pbr_mask.webp",
+  semVis: "./assets/soho/semantic_vis.webp",
+  turboPhys: "./assets/soho/depth_turbo.webp",
+  turboPortal: "./assets/soho/depth_turbo.webp",
+  bgPhotoPhys: "./assets/soho/bg_day.webp",
+  bgDepthPhys: "./assets/soho/bg_depth_rg16.png",
+  bgPhotoPortal: "./assets/soho/bg_night.webp",
+  bgDepthPortal: "./assets/soho/bg_depth_rg16.png",
 };
 
 // =========================================================================
@@ -407,9 +425,13 @@ function makeCpuSampler(source, maxW = 480) {
 // =========================================================================
 const state = {
   lang: "zh",
+  activeSceneId: "hk", // "hk" | "soho" | "custom"
   sceneName: "HK × GTA VI",
   aspect: 16 / 9,
   hasDualDepth: true,
+  isDayNightScene: false,
+  dayNight: 0.0,
+  targetDayNight: 0.0,
   mode: "relight",
   preset: "torch",
 
@@ -509,6 +531,7 @@ const btnDirector = document.getElementById("btn-director");
 const btnPanelToggle = document.getElementById("btn-panel-toggle");
 
 const slPortal = document.getElementById("sl-portal");
+const slDayNight = document.getElementById("sl-daynight");
 const slDepth = document.getElementById("sl-depth");
 const slLz = document.getElementById("sl-lz");
 const slLint = document.getElementById("sl-lint");
@@ -545,9 +568,26 @@ function syncSliders() {
   document.getElementById("chk-flip-ny").checked = state.flipNormalY;
   document.getElementById("tele-scene").textContent = state.sceneName;
 
-  btnPortalToggle.classList.toggle("active", state.targetPortalMorph > 0.5);
-  btnPortalToggle.style.display = state.hasDualDepth ? "" : "none";
+  btnPortalToggle.classList.toggle("active", state.isDayNightScene ? state.targetDayNight > 0.5 : state.targetPortalMorph > 0.5);
+  btnPortalToggle.style.display = (state.hasDualDepth || state.isDayNightScene) ? "" : "none";
+  btnPortalToggle.textContent = state.isDayNightScene ? I18N[state.lang].btnDayNight : I18N[state.lang].btnPortal;
   document.getElementById("row-portal-morph").style.display = state.hasDualDepth ? "" : "none";
+  document.getElementById("val-portal").style.display = state.hasDualDepth ? "" : "none";
+  document.getElementById("row-daynight").style.display = state.isDayNightScene ? "" : "none";
+  if (state.isDayNightScene) {
+    slDayNight.value = Math.round(state.targetDayNight * 100);
+    const dn = state.targetDayNight;
+    document.getElementById("val-daynight").textContent = dn < 0.25 ? `☀️ ${slDayNight.value}%` : dn > 0.75 ? `🌙 ${slDayNight.value}%` : `🌅 ${slDayNight.value}%`;
+  }
+  document.querySelectorAll("#scene-switcher .scene-tab").forEach((b) => {
+    b.classList.toggle("active", b.dataset.scene === state.activeSceneId);
+  });
+  // Update Dual Point Cloud banner labels dynamically for Day/Night vs Dual-Depth!
+  const dualSpans = document.querySelectorAll("#dual-labels .dual-pill span:last-child");
+  if (dualSpans.length >= 2) {
+    dualSpans[0].textContent = state.isDayNightScene ? I18N[state.lang].dualDayLeft : I18N[state.lang].dualLeft;
+    dualSpans[1].textContent = state.isDayNightScene ? I18N[state.lang].dualNightRight : I18N[state.lang].dualRight;
+  }
 }
 
 function applyPreset(key) {
@@ -619,6 +659,13 @@ document.getElementById("mode-pills").addEventListener("click", (e) => {
 });
 
 slPortal.addEventListener("input", () => { state.targetPortalMorph = Number(slPortal.value) / 100; state.portalPulse = 1.0; syncSliders(); });
+slDayNight.addEventListener("input", () => {
+  state.targetDayNight = Number(slDayNight.value) / 100;
+  // Smoothly adapt natural ambient exposure between bright Beijing daylight and glowing night!
+  state.ambientStrength = Number((0.68 - state.targetDayNight * 0.44).toFixed(2));
+  state.emissiveBoost = Number((0.25 + state.targetDayNight * 1.15).toFixed(2));
+  syncSliders();
+});
 slDepth.addEventListener("input", () => { state.depthScale = Number(slDepth.value) / 100; syncSliders(); });
 slLz.addEventListener("input", () => { state.light0Z = Number(slLz.value) / 100; syncSliders(); });
 slLint.addEventListener("input", () => { state.light0Intensity = Number(slLint.value) / 100; syncSliders(); });
@@ -667,9 +714,23 @@ document.getElementById("btn-merge").addEventListener("click", () => {
   elDualLabels.classList.remove("visible");
 });
 btnPortalToggle.addEventListener("click", () => {
-  state.targetPortalMorph = state.targetPortalMorph > 0.5 ? 0.0 : 1.0;
-  state.portalPulse = 1.0;
+  if (state.isDayNightScene) {
+    state.targetDayNight = state.targetDayNight > 0.5 ? 0.0 : 1.0;
+    state.ambientStrength = state.targetDayNight > 0.5 ? 0.24 : 0.68;
+    state.emissiveBoost = state.targetDayNight > 0.5 ? 1.40 : 0.25;
+  } else {
+    state.targetPortalMorph = state.targetPortalMorph > 0.5 ? 0.0 : 1.0;
+    state.portalPulse = 1.0;
+  }
   syncSliders();
+});
+
+document.getElementById("scene-switcher").addEventListener("click", async (e) => {
+  const btn = e.target.closest(".scene-tab");
+  if (!btn) return;
+  const id = btn.dataset.scene;
+  if (id === state.activeSceneId) return;
+  await loadBuiltInScene(id, true);
 });
 btnDirector.addEventListener("click", () => {
   state.director = !state.director;
@@ -943,7 +1004,11 @@ btnGenerate3D.addEventListener("click", async () => {
     cpuSamplers.normPortal = makeCpuSampler(res.canvases.normPortal, 320);
 
     state.aspect = res.aspect;
+    state.activeSceneId = "custom";
     state.hasDualDepth = res.hasDualDepth;
+    state.isDayNightScene = false;
+    state.dayNight = state.targetDayNight = 0.0;
+    uploadGLTexture("photoAlt", res.canvases.photo, gl.LINEAR);
     state.targetPortalMorph = state.portalMorph = 0.0;
     state.invertDepth = false;
     state.flipNormalX = false;
@@ -975,24 +1040,50 @@ btnGenerate3D.addEventListener("click", async () => {
   }
 });
 
-// Restore Built-In HK x GTA VI Demo
-async function loadBuiltInDemo(playMerge = true) {
-  const entries = Object.entries(DEMO_ASSETS);
+// Load Built-In 3D Flagship Scenes ("hk" | "soho")
+async function loadBuiltInScene(sceneId = "hk", playMerge = true) {
+  const isSoho = sceneId === "soho";
+  const assetMap = isSoho ? SOHO_ASSETS : DEMO_ASSETS;
+  const entries = Object.entries(assetMap);
   const loaded = await Promise.all(entries.map(async ([k, url]) => [k, await loadImage(url)]));
   for (const [k, img] of loaded) {
     const isBitPacked = k === "depthPhys" || k === "depthPortal" || k === "bgDepthPhys" || k === "bgDepthPortal";
     uploadGLTexture(k, img, isBitPacked ? gl.NEAREST : gl.LINEAR);
-    if (k === "photo" || k === "depthPhys" || k === "depthPortal" || k === "normPhys" || k === "normPortal") {
-      cpuSamplers[k] = makeCpuSampler(img, k === "photo" || k.startsWith("depth") ? 480 : 320);
+    if (k === "photo" || k === "photoAlt" || k === "depthPhys" || k === "depthPortal" || k === "normPhys" || k === "normPortal") {
+      cpuSamplers[k] = makeCpuSampler(img, k.startsWith("photo") || k.startsWith("depth") ? 480 : 320);
     }
   }
-  state.aspect = 16 / 9;
-  state.hasDualDepth = true;
-  state.sceneName = "HK × GTA VI";
+  state.activeSceneId = sceneId;
+  state.aspect = isSoho ? 816 / 1200 : 16 / 9;
+  state.hasDualDepth = !isSoho;
+  state.isDayNightScene = isSoho;
+  state.sceneName = isSoho ? "望京 SOHO · 昼夜" : "HK × GTA VI";
   state.invertDepth = false;
   state.flipNormalX = false;
   state.flipNormalY = false;
-  applyPreset("torch");
+  state.targetPortalMorph = state.portalMorph = 0.0;
+
+  if (isSoho) {
+    state.dayNight = state.targetDayNight = 0.72; // Start at dramatic blue-hour/dusk transition!
+    applyPreset("golden");
+    state.light0Color = [1.0, 0.82, 0.56];
+    state.light0Intensity = 2.15;
+    state.light0Radius = 1.25;
+    state.light0Z = 0.76;
+    state.ambientStrength = 0.34;
+    state.emissiveBoost = 1.15;
+    state.targetLight0Uv = state.light0Uv = [0.68, 0.34];
+    state.targetYaw = state.orbitYaw = -0.28;
+    state.targetPitch = state.orbitPitch = 0.06;
+    state.targetDist = state.orbitDist = 3.55;
+  } else {
+    state.dayNight = state.targetDayNight = 0.0;
+    applyPreset("torch");
+    state.targetYaw = state.orbitYaw = -0.34;
+    state.targetPitch = state.orbitPitch = 0.1;
+    state.targetDist = state.orbitDist = 3.15;
+  }
+
   syncSliders();
   updateTelemetry(0.5, 0.5);
   if (playMerge) {
@@ -1004,7 +1095,7 @@ async function loadBuiltInDemo(playMerge = true) {
 
 document.getElementById("btn-load-demo").addEventListener("click", async () => {
   closeUploadModal();
-  await loadBuiltInDemo(true);
+  await loadBuiltInScene("hk", true);
   showToast(state.lang === "zh" ? "已恢复内置香港 × GTA VI 3D 示范场景" : "Loaded HK × GTA VI 3D demo");
 });
 
@@ -1138,6 +1229,7 @@ function updateTelemetry(u, v) {
 function bindAllTextures(prog) {
   const units = [
     ["uPhoto", textures.photo],
+    ["uPhotoAlt", textures.photoAlt || textures.photo],
     ["uDepthPhys", textures.depthPhys],
     ["uDepthPortal", textures.depthPortal],
     ["uNormPhys", textures.normPhys],
@@ -1147,7 +1239,7 @@ function bindAllTextures(prog) {
     ["uTurboPhys", textures.turboPhys],
     ["uTurboPortal", textures.turboPortal],
     ["uBgPhotoPhys", textures.bgPhotoPhys || textures.photo],
-    ["uBgPhotoPortal", textures.bgPhotoPortal || textures.photo],
+    ["uBgPhotoPortal", textures.bgPhotoPortal || textures.photoAlt || textures.photo],
     ["uBgDepthPhys", textures.bgDepthPhys || textures.depthPhys],
     ["uBgDepthPortal", textures.bgDepthPortal || textures.depthPortal],
   ];
@@ -1197,6 +1289,8 @@ function renderRelight25D(t, viewModeOverride = null) {
   gl.uniform1f(u.uAspect, state.aspect);
   gl.uniform1f(u.uTime, t);
   gl.uniform1f(u.uPortalMorph, state.hasDualDepth ? state.portalMorph : 0.0);
+  gl.uniform1f(u.uDayNight, state.isDayNightScene ? state.dayNight : 0.0);
+  gl.uniform1f(u.uIsDayNightScene, state.isDayNightScene ? 1.0 : 0.0);
   gl.uniform1f(u.uParallaxStrength, state.parallaxEnabled ? state.depthScale : 0.0);
   gl.uniform2f(u.uCamOffset, state.camOffset[0], state.camOffset[1]);
   gl.uniform1f(u.uZoom, 1.0);
@@ -1279,6 +1373,8 @@ function render3DScene(t, mode) {
     gl.uniformMatrix4fv(u.uMvp, false, buildOrbitMvp(cw / ch));
     gl.uniform1f(u.uAspect, state.aspect);
     gl.uniform1f(u.uPortalMorph, state.hasDualDepth ? state.portalMorph : 0.0);
+    gl.uniform1f(u.uDayNight, state.isDayNightScene ? state.dayNight : 0.0);
+    gl.uniform1f(u.uIsDayNightScene, state.isDayNightScene ? 1.0 : 0.0);
     gl.uniform1f(u.uDepthScale, state.depthScale);
     gl.uniform1f(u.uEdgeCut, state.edgeCut);
     gl.uniform1f(u.uFlipNormalX, state.flipNormalX ? -1.0 : 1.0);
@@ -1306,18 +1402,21 @@ function render3DScene(t, mode) {
 
   // Strictly OPAQUE depth-tested circular splats (ZERO dark alpha-depth-buffer halo speckles!)
   gl.disable(gl.BLEND);
-  const drawCloudViewport = (vx, vy, vw, vh, morphVal, colorModeOverride = null) => {
+  const drawCloudViewport = (vx, vy, vw, vh, morphVal, colorModeOverride = null, dayNightOverride = null) => {
     gl.viewport(vx, vy, vw, vh);
     const mvp = buildOrbitMvp(vw / vh);
     const colMode = colorModeOverride !== null ? colorModeOverride : state.geoColorMode;
+    const dnVal = dayNightOverride !== null ? dayNightOverride : (state.isDayNightScene ? state.dayNight : 0.0);
 
-    // Pass 1: Subtle LDI Background-Inpainted Backplate behind point cloud (eliminates ugly pitch-black holes!)
+    // Pass 1: Subtle LDI Background-Inpainted Backplate behind point cloud
     gl.useProgram(progMesh.program);
     bindAllTextures(progMesh);
     const um = progMesh.u;
     gl.uniformMatrix4fv(um.uMvp, false, mvp);
     gl.uniform1f(um.uAspect, state.aspect);
     gl.uniform1f(um.uPortalMorph, morphVal);
+    gl.uniform1f(um.uDayNight, dnVal);
+    gl.uniform1f(um.uIsDayNightScene, state.isDayNightScene ? 1.0 : 0.0);
     gl.uniform1f(um.uDepthScale, state.depthScale);
     gl.uniform1f(um.uEdgeCut, 0.0);
     gl.uniform1f(um.uFlipNormalX, state.flipNormalX ? -1.0 : 1.0);
@@ -1342,6 +1441,8 @@ function render3DScene(t, mode) {
     gl.uniformMatrix4fv(u.uMvp, false, mvp);
     gl.uniform1f(u.uAspect, state.aspect);
     gl.uniform1f(u.uPortalMorph, morphVal);
+    gl.uniform1f(u.uDayNight, dnVal);
+    gl.uniform1f(u.uIsDayNightScene, state.isDayNightScene ? 1.0 : 0.0);
     gl.uniform1f(u.uDepthScale, state.depthScale);
     gl.uniform1f(u.uPointSize, state.pointSize);
     gl.uniform1f(u.uEdgeCut, state.edgeCut);
@@ -1362,10 +1463,17 @@ function render3DScene(t, mode) {
     const half = Math.floor(cw * 0.5);
     gl.enable(gl.SCISSOR_TEST);
     gl.scissor(0, 0, half - 1, ch);
-    drawCloudViewport(0, 0, half - 1, ch, 0.0, state.hasDualDepth ? null : 1);
+    if (state.isDayNightScene) {
+      drawCloudViewport(0, 0, half - 1, ch, 0.0, 1, 0.0); // Daytime Wangjing SOHO!
+    } else {
+      drawCloudViewport(0, 0, half - 1, ch, 0.0, state.hasDualDepth ? null : 1);
+    }
     gl.scissor(half + 1, 0, cw - half - 1, ch);
-    // If user uploaded 1 depth map, compare RGB Point Cloud (left) vs Turbo Depth / Normal Cloud (right)!
-    drawCloudViewport(half + 1, 0, cw - half - 1, ch, state.hasDualDepth ? 1.0 : 0.0, state.hasDualDepth ? null : 3);
+    if (state.isDayNightScene) {
+      drawCloudViewport(half + 1, 0, cw - half - 1, ch, 0.0, 1, 1.0); // Nighttime Wangjing SOHO!
+    } else {
+      drawCloudViewport(half + 1, 0, cw - half - 1, ch, state.hasDualDepth ? 1.0 : 0.0, state.hasDualDepth ? null : 3);
+    }
     gl.disable(gl.SCISSOR_TEST);
   } else {
     drawCloudViewport(0, 0, cw, ch, state.hasDualDepth ? state.portalMorph : 0.0);
@@ -1406,12 +1514,19 @@ function renderMergeIntro(t) {
   const cardHalfH = state.aspect >= 1 ? 1.0 : Math.min(1 / Math.max(state.aspect, 0.45), 1.5);
   const gap = Math.min(1.55, cardHalfW * 0.92);
 
-  const cards = [
-    { tex: textures.photo, offset: -gap, z: -0.36, border: [0.85, 0.9, 1.0] },
-    { tex: state.hasDualDepth ? textures.turboPortal : textures.turboPhys, offset: -gap * 0.34, z: -0.12, border: [0.22, 0.88, 1.0] },
-    { tex: textures.normPhys, offset: gap * 0.34, z: 0.12, border: [0.68, 0.45, 1.0] },
-    { tex: textures.semVis, offset: gap, z: 0.36, border: [1.0, 0.28, 0.58] },
-  ];
+  const cards = state.isDayNightScene
+    ? [
+        { tex: textures.photo, offset: -gap, z: -0.36, border: [0.35, 0.82, 1.0] },
+        { tex: textures.photoAlt, offset: -gap * 0.34, z: -0.12, border: [1.0, 0.72, 0.25] },
+        { tex: textures.turboPhys, offset: gap * 0.34, z: 0.12, border: [0.22, 0.92, 0.88] },
+        { tex: textures.normPhys, offset: gap, z: 0.36, border: [0.68, 0.45, 1.0] },
+      ]
+    : [
+        { tex: textures.photo, offset: -gap, z: -0.36, border: [0.85, 0.9, 1.0] },
+        { tex: state.hasDualDepth ? textures.turboPortal : textures.turboPhys, offset: -gap * 0.34, z: -0.12, border: [0.22, 0.88, 1.0] },
+        { tex: textures.normPhys, offset: gap * 0.34, z: 0.12, border: [0.68, 0.45, 1.0] },
+        { tex: textures.semVis, offset: gap, z: 0.36, border: [1.0, 0.28, 0.58] },
+      ];
 
   gl.useProgram(progCard.program);
   gl.bindVertexArray(cardVao);
@@ -1451,6 +1566,7 @@ function tick(nowMs) {
   const t = nowMs * 0.001;
 
   state.portalMorph += (state.targetPortalMorph - state.portalMorph) * 0.085;
+  state.dayNight += (state.targetDayNight - state.dayNight) * 0.075;
   state.portalPulse *= 0.94;
   state.light0Uv[0] += (state.targetLight0Uv[0] - state.light0Uv[0]) * 0.14;
   state.light0Uv[1] += (state.targetLight0Uv[1] - state.light0Uv[1]) * 0.14;
@@ -1468,6 +1584,13 @@ function tick(nowMs) {
     if (state.hasDualDepth) {
       state.targetPortalMorph = 0.5 + 0.5 * Math.sin(t * 0.45 - 1.2) > 0.55 ? 1.0 : 0.0;
       btnPortalToggle.classList.toggle("active", state.targetPortalMorph > 0.5);
+    }
+    if (state.isDayNightScene) {
+      // Smooth 24-hour 3D timelapse: Sunlit Day -> Golden Dusk -> Glowing Night -> Day!
+      const dn = 0.5 + 0.5 * Math.sin(t * 0.36 - 0.8);
+      state.targetDayNight = dn;
+      state.ambientStrength = 0.68 - dn * 0.44;
+      state.emissiveBoost = 0.25 + dn * 1.15;
     }
   }
 
@@ -1494,7 +1617,8 @@ function tick(nowMs) {
 // =========================================================================
 async function init() {
   applyLang("zh");
-  await loadBuiltInDemo(true);
+  const startScene = new URLSearchParams(location.search).get("scene") === "soho" ? "soho" : "hk";
+  await loadBuiltInScene(startScene, true);
   elLoader.classList.add("done");
 
   window.__STUDIO__ = {
@@ -1502,6 +1626,7 @@ async function init() {
     setMode,
     applyPreset,
     syncSliders,
+    loadBuiltInScene,
     openUploadModal,
     closeUploadModal,
     applyLang,
@@ -1510,6 +1635,11 @@ async function init() {
       elMergeBanner.style.transition = "none";
       elMergeBanner.classList.remove("visible");
       requestAnimationFrame(() => { elMergeBanner.style.transition = ""; });
+    },
+    playMergeAt: (progress) => {
+      state.mergeActive = true;
+      state.mergeStart = performance.now() * 0.001 - progress * state.mergeDuration;
+      elMergeBanner.classList.add("visible");
     },
   };
   requestAnimationFrame(tick);

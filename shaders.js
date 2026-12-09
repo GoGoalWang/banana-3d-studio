@@ -21,6 +21,7 @@ in vec2 vUv;
 out vec4 outColor;
 
 uniform sampler2D uPhoto;
+uniform sampler2D uPhotoAlt;     // Night / Alternate photo for real-time 3D Day <-> Night morph!
 uniform sampler2D uDepthPhys;    // R=hi8, G=lo8, B=edge
 uniform sampler2D uDepthPortal;  // R=hi8, G=lo8, B=edge
 uniform sampler2D uNormPhys;     // Camera-space surface normals
@@ -38,6 +39,8 @@ uniform vec2 uResolution;
 uniform float uAspect;           // Dynamic image width / height (supports portrait, square, ultrawide!)
 uniform float uTime;
 uniform float uPortalMorph;      // 0 = Primary Geometry, 1 = Secondary / Portal Geometry
+uniform float uDayNight;         // 0 = Daytime Photo, 1 = Nighttime Photo (0 when single-photo scene)
+uniform float uIsDayNightScene;  // 1.0 for Day-Night architectural scenes (pbr.a = sky mask, pbr.g = light trails)
 uniform float uParallaxStrength; // 0..1.8
 uniform vec2 uCamOffset;         // (-1..1, -1..1) smooth camera tilt/parallax offset
 uniform float uZoom;             // 1.0..1.5
@@ -268,7 +271,8 @@ vec3 evaluatePointLight(
 
 // Color-Preserving Multi-Tap Emissive Neon Bloom
 vec3 computeNeonBloom(vec2 uv) {
-  if (uEmissiveBoost <= 0.01) return vec3(0.0);
+  float nightGain = mix(1.0, smoothstep(0.15, 0.85, uDayNight), uIsDayNightScene);
+  if (uEmissiveBoost * nightGain <= 0.01) return vec3(0.0);
   vec2 px = 1.0 / uResolution;
   vec3 bloom = vec3(0.0);
   float totalW = 0.0;
@@ -282,15 +286,16 @@ vec3 computeNeonBloom(vec2 uv) {
     for (int i = 0; i < 8; i++) {
       vec2 suv = clamp(uv + OFF[i] * px * rad, 0.002, 0.998);
       vec4 pm = texture(uPbrMask, suv);
-      float em = pm.r * mix(1.0, 0.38, pm.g);
+      float em = uIsDayNightScene > 0.5 ? pm.r : pm.r * mix(1.0, 0.38, pm.g);
       if (em > 0.14) {
-        vec3 col = pow(texture(uPhoto, suv).rgb, vec3(2.1));
+        vec3 srcCol = mix(texture(uPhoto, suv).rgb, texture(uPhotoAlt, suv).rgb, uDayNight);
+        vec3 col = pow(srcCol, vec3(2.1));
         bloom += col * em * w;
       }
       totalW += w;
     }
   }
-  return min((bloom / totalW) * uEmissiveBoost * 0.68, vec3(0.72));
+  return min((bloom / totalW) * uEmissiveBoost * nightGain * 0.72, vec3(0.78));
 }
 
 // Official Google Turbo Colormap directly in GLSL (for live inverted depth preview!)
@@ -307,8 +312,8 @@ vec3 acesToneMap(vec3 x) {
 }
 
 vec3 renderLayer(int layer, vec2 uv, float disocc) {
-  vec3 fgRgb = texture(uPhoto, uv).rgb;
-  vec3 bgRgb = mix(texture(uBgPhotoPhys, uv).rgb, texture(uBgPhotoPortal, uv).rgb, uPortalMorph);
+  vec3 fgRgb = mix(texture(uPhoto, uv).rgb, texture(uPhotoAlt, uv).rgb, uDayNight);
+  vec3 bgRgb = mix(texture(uBgPhotoPhys, uv).rgb, texture(uBgPhotoPortal, uv).rgb, max(uPortalMorph, uDayNight));
   vec3 albedoSRGB = mix(fgRgb, bgRgb, disocc * 0.85);
   if (layer == 1) return albedoSRGB;
   if (layer == 2) {
@@ -333,11 +338,13 @@ vec3 renderLayer(int layer, vec2 uv, float disocc) {
   vec3 N = getNormal(uv);
   vec4 pbr = texture(uPbrMask, uv);
   float emissive = pbr.r;
-  float billboardMask = pbr.g;
+  float billboardMask = uIsDayNightScene > 0.5 ? 0.0 : pbr.g;
+  float trailMask = uIsDayNightScene > 0.5 ? pbr.g : 0.0;
   float specMask = pbr.b;
+  float skyMask = uIsDayNightScene > 0.5 ? smoothstep(0.35, 0.75, pbr.a) : 0.0;
 
-  float roughness = clamp(mix(0.84, 0.18, specMask), 0.14, 0.92);
-  float metalness = clamp(specMask * 0.55 - 0.1, 0.0, 0.65);
+  float roughness = clamp(mix(0.84, 0.16, specMask), 0.12, 0.92);
+  float metalness = clamp(specMask * 0.58 - 0.08, 0.0, 0.68);
 
   vec3 P = toWorld3D(uv, depth);
   vec3 camPos = vec3(uCamOffset.x * 0.35, -uCamOffset.y * 0.25, 2.35);
@@ -348,17 +355,35 @@ vec3 renderLayer(int layer, vec2 uv, float disocc) {
   vec3 skyFill = mix(uAmbientColor * 0.68, uAmbientColor * 1.22, hemi);
   vec3 color = albedo * skyFill * uAmbientStrength * ao;
 
+  // Golden sunset warm transition glow around uDayNight = 0.5!
+  if (uIsDayNightScene > 0.5) {
+    float duskPeak = sin(clamp(uDayNight, 0.0, 1.0) * 3.14159265);
+    float sunsetRim = max(dot(N, normalize(vec3(0.75, 0.28, 0.58))), 0.0);
+    color += albedo * vec3(1.0, 0.46, 0.14) * duskPeak * (0.28 + 0.72 * sunsetRim) * (1.0 - skyMask);
+  }
+
   float sh0 = raymarchShadow(uv, depth, uLight0Pos, 44);
-  color += evaluatePointLight(P, N, V, albedo, roughness, metalness, uLight0Pos, uLight0Color, uLight0Intensity, uLight0Radius, sh0);
+  color += evaluatePointLight(P, N, V, albedo, roughness, metalness, uLight0Pos, uLight0Color, uLight0Intensity, uLight0Radius, sh0) * (1.0 - skyMask);
 
   float sh1 = uLight1Intensity > 0.05 ? raymarchShadow(uv, depth, uLight1Pos, 24) : 1.0;
-  color += evaluatePointLight(P, N, V, albedo, roughness, metalness, uLight1Pos, uLight1Color, uLight1Intensity, 1.35, sh1);
+  color += evaluatePointLight(P, N, V, albedo, roughness, metalness, uLight1Pos, uLight1Color, uLight1Intensity, 1.35, sh1) * (1.0 - skyMask);
 
-  color += evaluatePointLight(P, N, V, albedo, roughness, metalness, uLight2Pos, uLight2Color, uLight2Intensity, 1.5, 1.0);
+  color += evaluatePointLight(P, N, V, albedo, roughness, metalness, uLight2Pos, uLight2Color, uLight2Intensity, 1.5, 1.0) * (1.0 - skyMask);
 
-  float emScale = mix(0.78, 0.34, billboardMask);
+  // Night architectural LEDs + living flowing pulse along foreground car light trails!
+  float nightGain = mix(1.0, smoothstep(0.18, 0.88, uDayNight), uIsDayNightScene);
+  float trailFlow = 1.0 + 0.38 * sin(uv.x * 26.0 - uv.y * 14.0 - uTime * 3.8) * trailMask * nightGain;
+  float emScale = mix(0.78, 0.34, billboardMask) * nightGain * trailFlow;
   vec3 vividAlbedo = mix(albedo, pow(albedoSRGB, vec3(2.45)) * 1.25, 0.45);
   color += vividAlbedo * emissive * uEmissiveBoost * emScale + computeNeonBloom(uv);
+
+  // Keep natural crisp Day / Dusk / Blue-Hour sky luminous without artificial point-light darkening!
+  if (skyMask > 0.01) {
+    float duskPeak = sin(clamp(uDayNight, 0.0, 1.0) * 3.14159265);
+    vec3 skyNat = albedo * mix(0.95, 0.88, uDayNight);
+    skyNat += vec3(0.42, 0.14, 0.04) * duskPeak * smoothstep(0.15, 0.72, uv.y);
+    color = mix(color, skyNat, skyMask);
+  }
 
   if (uPortalPulse > 0.005) {
     float edge = smoothstep(0.05, 0.5, billboardMask) * (1.0 - smoothstep(0.5, 0.95, billboardMask));
@@ -479,6 +504,7 @@ in vec3 vWorldPos;
 out vec4 outColor;
 
 uniform sampler2D uPhoto;
+uniform sampler2D uPhotoAlt;
 uniform sampler2D uBgPhotoPhys;
 uniform sampler2D uBgPhotoPortal;
 uniform sampler2D uNormPhys;
@@ -489,6 +515,8 @@ uniform sampler2D uTurboPortal;
 uniform sampler2D uSemVis;
 
 uniform float uPortalMorph;
+uniform float uDayNight;
+uniform float uIsDayNightScene;
 uniform float uEdgeCut;
 uniform float uFlipNormalX;
 uniform float uFlipNormalY;
@@ -525,8 +553,8 @@ void main() {
   }
 
   vec3 baseTex = uIsBackplate > 0.5
-    ? mix(texture(uBgPhotoPhys, vUv).rgb, texture(uBgPhotoPortal, vUv).rgb, uPortalMorph)
-    : texture(uPhoto, vUv).rgb;
+    ? mix(texture(uBgPhotoPhys, vUv).rgb, texture(uBgPhotoPortal, vUv).rgb, max(uPortalMorph, uDayNight))
+    : mix(texture(uPhoto, vUv).rgb, texture(uPhotoAlt, vUv).rgb, uDayNight);
 
   vec3 col;
   if (uColorMode == 1) {
@@ -550,10 +578,13 @@ void main() {
     float atten = 1.0 / (1.0 + 0.24 * dist * dist);
     float diff = max(dot(N, L), 0.0);
     float spec = pow(max(dot(N, H), 0.0), mix(12.0, 96.0, pbr.b)) * (0.25 + pbr.b * 1.1);
-    float emScale = mix(0.75, 0.32, pbr.g);
-    vec3 lit = albedo * (uAmbient + diff * uLightColor * uLightIntensity * atten)
-             + uLightColor * spec * uLightIntensity * atten * 0.55
+    float skyMask = uIsDayNightScene > 0.5 ? smoothstep(0.35, 0.75, pbr.a) : 0.0;
+    float nightGain = mix(1.0, smoothstep(0.18, 0.88, uDayNight), uIsDayNightScene);
+    float emScale = mix(0.75, 0.32, uIsDayNightScene > 0.5 ? 0.0 : pbr.g) * nightGain;
+    vec3 lit = albedo * (uAmbient + diff * uLightColor * uLightIntensity * atten * (1.0 - skyMask))
+             + uLightColor * spec * uLightIntensity * atten * 0.55 * (1.0 - skyMask)
              + albedo * pbr.r * uEmissiveBoost * emScale;
+    if (skyMask > 0.01) lit = mix(lit, albedo * 0.92, skyMask);
     lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), 0.0, 1.0);
     col = pow(lit, vec3(1.0 / 2.2));
   }
@@ -575,6 +606,7 @@ precision highp float;
 in vec2 aUv;
 
 uniform sampler2D uPhoto;
+uniform sampler2D uPhotoAlt;
 uniform sampler2D uDepthPhys;
 uniform sampler2D uDepthPortal;
 uniform sampler2D uNormPhys;
@@ -587,6 +619,8 @@ uniform sampler2D uPbrMask;
 uniform mat4 uMvp;
 uniform float uAspect;
 uniform float uPortalMorph;
+uniform float uDayNight;
+uniform float uIsDayNightScene;
 uniform float uDepthScale;
 uniform float uPointSize;
 uniform float uEdgeCut;
@@ -658,8 +692,9 @@ void main() {
   gl_PointSize = clamp((uPointSize * 4.5) / distCam, 2.0, 18.0);
   vAlpha = 1.0;
 
+  vec3 photoCol = mix(texture(uPhoto, aUv).rgb, texture(uPhotoAlt, aUv).rgb, uDayNight);
   if (uColorMode == 1) {
-    vColor = texture(uPhoto, aUv).rgb;
+    vColor = photoCol;
   } else if (uColorMode == 2) {
     vColor = uInvertDepth > 0.5 ? turboColor(d) : mix(texture(uTurboPhys, aUv).rgb, texture(uTurboPortal, aUv).rgb, uPortalMorph);
   } else if (uColorMode == 3) {
@@ -668,7 +703,7 @@ void main() {
   } else if (uColorMode == 4) {
     vColor = texture(uSemVis, aUv).rgb;
   } else {
-    vec3 albedo = pow(texture(uPhoto, aUv).rgb, vec3(2.2));
+    vec3 albedo = pow(photoCol, vec3(2.2));
     vec3 N = normalize(mix(decodeN(texture(uNormPhys, aUv).rgb), decodeN(texture(uNormPortal, aUv).rgb), uPortalMorph));
     vec4 pbr = texture(uPbrMask, aUv);
     vec3 toL = uLightPos3D - pos;
@@ -676,9 +711,12 @@ void main() {
     vec3 L = toL / max(dist, 0.001);
     float diff = max(dot(N, L), 0.0);
     float atten = 1.0 / (1.0 + 0.22 * dist * dist);
-    float emScale = mix(0.72, 0.3, pbr.g);
-    vec3 lit = albedo * (uAmbient + diff * uLightColor * uLightIntensity * atten)
+    float skyMask = uIsDayNightScene > 0.5 ? smoothstep(0.35, 0.75, pbr.a) : 0.0;
+    float nightGain = mix(1.0, smoothstep(0.18, 0.88, uDayNight), uIsDayNightScene);
+    float emScale = mix(0.72, 0.3, uIsDayNightScene > 0.5 ? 0.0 : pbr.g) * nightGain;
+    vec3 lit = albedo * (uAmbient + diff * uLightColor * uLightIntensity * atten * (1.0 - skyMask))
              + albedo * pbr.r * uEmissiveBoost * emScale;
+    if (skyMask > 0.01) lit = mix(lit, albedo * 0.92, skyMask);
     lit = clamp((lit * (2.51 * lit + 0.03)) / (lit * (2.43 * lit + 0.59) + 0.14), 0.0, 1.0);
     vColor = pow(lit, vec3(1.0 / 2.2));
   }
