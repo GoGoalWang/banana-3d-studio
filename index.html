@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Banana3D Studio — Instant WebGL2 3D Relighting, Parallax & Point Cloud from 3 Maps</title>
+  <meta name="description" content="Open-source browser WebGL2 3D Perception Studio inspired by Nano Banana 3: drop your Photo + Depth + Surface Normal maps for instant 120fps Ray-Marched 3D Relighting, 2.5D Parallax, 331K Point Cloud, and .PLY export." />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="loader">
+    <div class="spinner"></div>
+    <div id="loader-text" style="font-size:13px;color:#cbd5e1;letter-spacing:0.02em;">正在初始化 WebGL2 3D 渲染引擎与 G-Buffer...</div>
+  </div>
+
+  <div id="toast"></div>
+
+  <div id="drop-overlay">
+    <div style="font-size:44px;">✨</div>
+    <h2 data-i18n="dropBannerTitle">松开鼠标，自动识别你的图片并放入 3D 通道</h2>
+    <p data-i18n="dropBannerSub">支持一次拖入 3 张图（原图 + 深度图 + 法线图），全自动识别归类</p>
+  </div>
+
+  <div id="stage-wrap">
+    <canvas id="gl-canvas"></canvas>
+  </div>
+
+  <div id="merge-banner">
+    <h1 data-i18n="mergeTitle">Merge into an Interactive 3D Scene</h1>
+    <p data-i18n="mergeSub">RGB 原图 · 16-bit 深度图 · 3D 表面法线 · PBR 语义通道 → 实时融合</p>
+  </div>
+
+  <div id="dual-labels">
+    <div class="dual-pill"><span class="dual-dot phys"></span><span data-i18n="dualLeft">Prompt 1 · 物理建筑平面（基准深度）</span></div>
+    <div class="dual-pill"><span class="dual-dot portal"></span><span data-i18n="dualRight">Prompt 2 · 立体破屏深度（第二深度）</span></div>
+  </div>
+
+  <header id="topbar">
+    <div class="glass-bar">
+      <div class="brand">
+        <span class="brand-badge">3D</span>
+        <span>Banana3D Studio</span>
+        <span class="brand-sub" data-i18n="brandSub">放进三张图 · 秒变实时 3D 交互场景</span>
+      </div>
+    </div>
+
+    <div class="glass-bar top-actions">
+      <button id="btn-open-upload" class="icon-btn upload-cta" data-i18n="btnUpload">+ 上传我的三张图</button>
+      <button id="btn-merge" class="icon-btn" data-i18n="btnMerge">▶ 3D 融合动画</button>
+      <button id="btn-portal-toggle" class="icon-btn portal-cta" data-i18n="btnPortal">✦ 3D 双深度破屏</button>
+      <button id="btn-director" class="icon-btn" data-i18n="btnDirector">◎ 自动巡游</button>
+      <button id="btn-record" class="icon-btn" data-i18n="btnRecord">● 录视频</button>
+      <button id="btn-ply" class="icon-btn" data-i18n="btnPly">⬇ 导出 .PLY</button>
+      <button id="btn-snapshot" class="icon-btn" data-i18n="btnSnap">⬇ 截图</button>
+      <button id="btn-lang" class="icon-btn" title="Switch Chinese / English">EN</button>
+      <a class="icon-btn" href="https://github.com/Roc-Dove/banana-3d-studio" target="_blank" rel="noopener" title="Open-Source on GitHub">★ GitHub</a>
+      <button id="btn-panel-toggle" class="icon-btn active" data-i18n="btnParams">⚙ 参数</button>
+    </div>
+  </header>
+
+  <aside id="studio-panel">
+    <div class="panel-scroll">
+      <!-- Lighting Presets -->
+      <div class="section-card">
+        <div class="section-title">
+          <span data-i18n="secPresets">3D 光影氛围 PRESETS</span>
+          <span style="font-size:10px;color:#64748b;">PBR + Raymarch</span>
+        </div>
+        <div class="preset-grid" id="preset-grid">
+          <button class="preset-btn active" data-preset="torch"><span class="swatch" style="background:#ffcf70;box-shadow:0 0 8px #ffcf70;"></span>博物馆手电</button>
+          <button class="preset-btn" data-preset="vice"><span class="swatch" style="background:linear-gradient(135deg,#ff2e93,#00e5ff);"></span>Vice City 霓虹</button>
+          <button class="preset-btn" data-preset="golden"><span class="swatch" style="background:#ff944d;"></span>黄金日落长影</button>
+          <button class="preset-btn" data-preset="cyber"><span class="swatch" style="background:#38bdf8;"></span>午夜霓虹雨</button>
+          <button class="preset-btn" data-preset="studio"><span class="swatch" style="background:#e2e8f0;"></span>自然日光增强</button>
+          <button class="preset-btn" data-preset="hologram"><span class="swatch" style="background:#a855f7;"></span>赛博扫描</button>
+        </div>
+      </div>
+
+      <!-- Dual Geometry & Calibration -->
+      <div class="section-card">
+        <div class="section-title">
+          <span data-i18n="secGeoMorph">双深度 / 3D 立体与校准</span>
+          <span class="ctrl-val" id="val-portal">0%</span>
+        </div>
+        <div class="ctrl-row" id="row-portal-morph">
+          <div class="ctrl-head"><span data-i18n="lblPortal">主深度 ⇄ 第二深度（3D 破屏）</span></div>
+          <input id="sl-portal" type="range" min="0" max="100" value="0" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblDepthScale">2.5D / 3D 景深立体强度</span><span class="ctrl-val" id="val-depth">1.00×</span></div>
+          <input id="sl-depth" type="range" min="0" max="180" value="100" />
+        </div>
+        <div class="toggle-row">
+          <span data-i18n="lblInvertDepth">反转远近 (黑近白远 ⇄ 白近黑远)</span>
+          <input id="chk-invert-depth" type="checkbox" />
+        </div>
+        <div class="toggle-row">
+          <span data-i18n="lblFlipNx">反转法线 X (AI Studio ⇄ OpenGL)</span>
+          <input id="chk-flip-nx" type="checkbox" />
+        </div>
+        <div class="toggle-row">
+          <span data-i18n="lblFlipNy">反转法线 Y (OpenGL ⇄ DirectX)</span>
+          <input id="chk-flip-ny" type="checkbox" />
+        </div>
+      </div>
+
+      <!-- 3D Light & Shadow Controls -->
+      <div class="section-card">
+        <div class="section-title"><span data-i18n="secLight">3D 点光源与光线步进阴影</span></div>
+        <div class="toggle-row">
+          <span data-i18n="lblLightColor">主光颜色</span>
+          <input id="inp-light-color" type="color" value="#ffd180" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblLightZ">光源深度 Z（可穿入物体后方）</span><span class="ctrl-val" id="val-lz">0.78</span></div>
+          <input id="sl-lz" type="range" min="15" max="135" value="78" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblLightInt">主光强度</span><span class="ctrl-val" id="val-lint">2.35</span></div>
+          <input id="sl-lint" type="range" min="0" max="500" value="235" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblShadow">3D 阴影浓度 (Ray-Marched)</span><span class="ctrl-val" id="val-shadow">96%</span></div>
+          <input id="sl-shadow" type="range" min="0" max="100" value="96" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblEmissive">高光 / 霓虹招牌自发光</span><span class="ctrl-val" id="val-emissive">0.38</span></div>
+          <input id="sl-emissive" type="range" min="0" max="280" value="38" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblAmbient">环境光亮度</span><span class="ctrl-val" id="val-amb">0.09</span></div>
+          <input id="sl-amb" type="range" min="0" max="120" value="9" />
+        </div>
+        <div class="toggle-row">
+          <span data-i18n="lblOrb">显示 3D 遮挡光球</span>
+          <input id="chk-orb" type="checkbox" checked />
+        </div>
+        <div class="toggle-row">
+          <span data-i18n="lblParallax">鼠标控制 2.5D 景深视差</span>
+          <input id="chk-parallax" type="checkbox" checked />
+        </div>
+        <div style="font-size:10.5px;color:#64748b;" data-i18n="lblPinLight">双击画面可锁定 / 解锁光源位置</div>
+      </div>
+
+      <!-- 3D Mesh / Point Cloud Controls -->
+      <div class="section-card">
+        <div class="section-title">
+          <span data-i18n="sec3DGeo">3D 网格 / 331K 点云控制</span>
+          <button id="btn-reset-cam" class="seg-btn" style="padding:2px 8px;background:rgba(255,255,255,0.08);color:#fff;" data-i18n="btnResetCam">重置视角</button>
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblEdgeCut">飞点 / 拉伸边缘过滤</span><span class="ctrl-val" id="val-edgecut">64%</span></div>
+          <input id="sl-edgecut" type="range" min="0" max="100" value="64" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblPtSize">点云粒子大小</span><span class="ctrl-val" id="val-ptsize">4.5px</span></div>
+          <input id="sl-ptsize" type="range" min="10" max="90" value="45" />
+        </div>
+        <div class="ctrl-row">
+          <div class="ctrl-head"><span data-i18n="lblColorCh">着色通道</span></div>
+          <div class="layer-grid" id="geo-color-grid">
+            <button class="seg-btn active" data-geocolor="0">3D 重打光</button>
+            <button class="seg-btn" data-geocolor="1">原图 RGB</button>
+            <button class="seg-btn" data-geocolor="2">深度 Turbo</button>
+            <button class="seg-btn" data-geocolor="3">3D 法线</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- G-Buffer Inspector -->
+      <div class="section-card">
+        <div class="section-title"><span data-i18n="secInspector">G-Buffer 同屏对比检视</span></div>
+        <div class="seg-row" id="compare-mode-row">
+          <button class="seg-btn active" data-cmp="0" data-i18n="cmpOff">关闭</button>
+          <button class="seg-btn" data-cmp="1" data-i18n="cmpSplit">卷帘对比</button>
+          <button class="seg-btn" data-cmp="2" data-i18n="cmpLoupe">X光放大镜</button>
+        </div>
+        <div class="layer-grid" id="compare-layer-grid">
+          <button class="seg-btn active" data-cmplayer="2">深度图 Turbo</button>
+          <button class="seg-btn" data-cmplayer="3">3D 表面法线</button>
+          <button class="seg-btn" data-cmplayer="4">语义 / PBR</button>
+          <button class="seg-btn" data-cmplayer="1">原图对比</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <div id="telemetry">
+    <canvas id="normal-sphere" width="68" height="68"></canvas>
+    <div class="tele-lines">
+      <div><strong>DEPTH</strong> <span id="tele-depth">0.50</span> · <strong>SCENE</strong> <span id="tele-scene">HK × GTA VI</span></div>
+      <div><strong>NORMAL</strong> <span id="tele-norm">(0.00, 0.00, 1.00)</span></div>
+      <div><strong>FPS</strong> <span id="tele-fps">60</span> · <strong>RES</strong> <span id="tele-res">1920×1080</span></div>
+    </div>
+  </div>
+
+  <nav id="bottom-dock">
+    <div class="dock-pills" id="mode-pills">
+      <button class="mode-pill active" data-mode="relight" data-i18n="modeRelight">✦ 实时 3D 重打光</button>
+      <button class="mode-pill" data-mode="mesh" data-i18n="modeMesh">◈ 3D 浮雕网格</button>
+      <button class="mode-pill" data-mode="cloud" data-i18n="modeCloud">❖ 3D 点云旋转</button>
+      <button class="mode-pill" data-mode="dualcloud" data-i18n="modeDual">◫ 双点云对比</button>
+      <button class="mode-pill" data-mode="depth" data-i18n="modeDepth">▤ 深度图 Turbo</button>
+      <button class="mode-pill" data-mode="normals" data-i18n="modeNorm">◉ 3D 表面法线</button>
+      <button class="mode-pill" data-mode="semantic" data-i18n="modeSem">▦ 语义 / PBR</button>
+    </div>
+    <div class="dock-hint" id="dock-hint" data-i18n="hintRelight">移动鼠标控制 3D 光源与视差 · 滚轮调节光源前后深度 Z · 双击锁定光源 · 可直接拖入三张图秒变 3D</div>
+  </nav>
+
+  <!-- ========================================================= -->
+  <!-- UPLOAD YOUR 3 MAPS MODAL                                  -->
+  <!-- ========================================================= -->
+  <div id="upload-backdrop">
+    <div id="upload-modal">
+      <div class="modal-header">
+        <div>
+          <h2 data-i18n="modalTitle">放入你的三张图，0.2 秒生成实时 3D 场景</h2>
+          <p data-i18n="modalSub">纯浏览器本地 GPU 处理（隐私零上传）· 自动识别灰度/Google Turbo 彩色深度图与任意长宽比</p>
+        </div>
+        <button id="btn-close-modal" class="close-x">✕</button>
+      </div>
+
+      <!-- Primary 3 Maps -->
+      <div class="slots-grid">
+        <div class="drop-slot" data-slot="photo" id="slot-photo">
+          <input type="file" accept="image/*" hidden />
+          <button class="slot-clear" title="Clear">✕</button>
+          <div class="slot-head">
+            <span class="slot-title" data-i18n="slot1Title">1. 原图 Color Photo</span>
+            <span class="slot-tag req" data-i18n="slot1Tag">必填</span>
+          </div>
+          <div class="slot-preview">
+            <div class="slot-placeholder">
+              <span class="slot-icon">🖼️</span>
+              <span data-i18n="slot1Hint">任意照片 PNG / JPG / WebP（横屏、竖屏、方图均可）</span>
+            </div>
+          </div>
+          <div class="slot-meta"><span class="slot-fname">点击选择或拖拽图片</span><span class="slot-badge"></span></div>
+        </div>
+
+        <div class="drop-slot" data-slot="depth" id="slot-depth">
+          <input type="file" accept="image/*" hidden />
+          <button class="slot-clear" title="Clear">✕</button>
+          <div class="slot-head">
+            <span class="slot-title" data-i18n="slot2Title">2. 深度图 Depth Map</span>
+            <span class="slot-tag req" data-i18n="slot2Tag">必填 · 自动解码</span>
+          </div>
+          <div class="slot-preview">
+            <div class="slot-placeholder">
+              <span class="slot-icon">🌈</span>
+              <span data-i18n="slot2Hint">支持灰度图、Google Turbo 彩虹图、Depth Anything / Nano Banana 3 输出</span>
+            </div>
+          </div>
+          <div class="slot-meta"><span class="slot-fname">点击选择或拖拽图片</span><span class="slot-badge"></span></div>
+        </div>
+
+        <div class="drop-slot" data-slot="normal" id="slot-normal">
+          <input type="file" accept="image/*" hidden />
+          <button class="slot-clear" title="Clear">✕</button>
+          <div class="slot-head">
+            <span class="slot-title" data-i18n="slot3Title">3. 3D 表面法线 Normal Map</span>
+            <span class="slot-tag" data-i18n="slot3Tag">推荐 · 缺省自动推算</span>
+          </div>
+          <div class="slot-preview">
+            <div class="slot-placeholder">
+              <span class="slot-icon">🔮</span>
+              <span data-i18n="slot3Hint">支持 Nano Banana 3 / OpenGL / Blender 法线图；不传也会从深度自动计算</span>
+            </div>
+          </div>
+          <div class="slot-meta"><span class="slot-fname">点击选择或拖拽图片</span><span class="slot-badge"></span></div>
+        </div>
+      </div>
+
+      <!-- Optional Advanced Channels -->
+      <div class="adv-section">
+        <button id="btn-adv-toggle" class="adv-toggle-btn" data-i18n="advToggle">▸ 可选进阶通道（第二深度破屏图 + 语义/自发光蒙版）</button>
+        <div id="adv-body" class="adv-body">
+          <div class="slots-grid two-col">
+            <div class="drop-slot" style="min-height:142px;" data-slot="depth2" id="slot-depth2">
+              <input type="file" accept="image/*" hidden />
+              <button class="slot-clear" title="Clear">✕</button>
+              <div class="slot-head">
+                <span class="slot-title" data-i18n="slot4Title">4. 第二深度图（可选 · 双深度破屏对比）</span>
+                <span class="slot-tag">Optional</span>
+              </div>
+              <div class="slot-preview" style="min-height:72px;">
+                <div class="slot-placeholder"><span>例如「穿透玻璃」或「画中世界 3D 深度图」</span></div>
+              </div>
+              <div class="slot-meta"><span class="slot-fname">未选择</span><span class="slot-badge"></span></div>
+            </div>
+
+            <div class="drop-slot" style="min-height:142px;" data-slot="semantic" id="slot-semantic">
+              <input type="file" accept="image/*" hidden />
+              <button class="slot-clear" title="Clear">✕</button>
+              <div class="slot-head">
+                <span class="slot-title" data-i18n="slot5Title">5. 语义 / 自发光蒙版（可选 · 霓虹高光）</span>
+                <span class="slot-tag">Optional</span>
+              </div>
+              <div class="slot-preview" style="min-height:72px;">
+                <div class="slot-placeholder"><span>不上传时自动按画面高光与色彩饱和度生成自发光</span></div>
+              </div>
+              <div class="slot-meta"><span class="slot-fname">未选择</span><span class="slot-badge"></span></div>
+            </div>
+          </div>
+        </div>
+
+        <label class="toggle-row" style="justify-content:flex-start;gap:8px;cursor:pointer;">
+          <input id="chk-smooth-upload" type="checkbox" checked />
+          <span data-i18n="chkSmooth">开启边缘保真双边平滑（消除 8-bit 深度台阶，推荐）</span>
+        </label>
+      </div>
+
+      <!-- One-Click Nano Banana 3 Prompts -->
+      <div class="prompt-box">
+        <div style="font-size:11.5px;color:#cbd5e1;font-weight:600;" data-i18n="promptTabTitle">还没有深度图/法线图？一键复制 Nano Banana 3 提示词去 Google AI Studio 生成：</div>
+        <div class="prompt-pills">
+          <button class="prompt-copy-btn" data-prompt="depthGray">📋 复制灰度深度图 Prompt</button>
+          <button class="prompt-copy-btn" data-prompt="depthTurbo">📋 复制 Turbo 彩色深度图 Prompt</button>
+          <button class="prompt-copy-btn" data-prompt="normal">📋 复制 3D 表面法线 Prompt</button>
+          <button class="prompt-copy-btn" data-prompt="semantic">📋 复制语义霓虹蒙版 Prompt</button>
+          <a class="prompt-copy-btn" href="https://aistudio.google.com/" target="_blank" rel="noopener" style="text-decoration:none;border-color:rgba(56,189,248,0.45);color:#7dd3fc;">↗ 打开 Google AI Studio</a>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="modal-footer-left">
+          <input id="inp-batch-files" type="file" accept="image/*" multiple hidden />
+          <button id="btn-batch-select" class="icon-btn" data-i18n="btnBatch">📂 一键多选三张图（自动分类）</button>
+          <button id="btn-load-demo" class="icon-btn" data-i18n="btnLoadDemo">恢复内置香港 × GTA VI 示例</button>
+        </div>
+        <button id="btn-generate-3d" class="primary-cta" disabled data-i18n="btnGenerate">✦ 立即融合生成 3D 场景</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
