@@ -2,14 +2,14 @@
 
 **Drop 3 Maps (Photo + Depth + 3D Surface Normals) → Instant 120 FPS Interactive 3D Scene in Your Browser.**
 
-[![Live Demo](https://img.shields.io/badge/Live%20Demo-Open%20Banana3D%20Studio-38bdf8?style=for-the-badge)](https://roc-dove.github.io/banana-3d-studio/)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Open%20Banana3D%20Studio-38bdf8?style=for-the-badge)](https://gogoalwang.github.io/banana-3d-studio/)
 [![WebGL2](https://img.shields.io/badge/Engine-Pure%20WebGL2%20GLSL%203.0-a855f7?style=for-the-badge)](#architecture)
 [![Zero Dependencies](https://img.shields.io/badge/Dependencies-Zero%20(100%25%20Client--Side)-34d399?style=for-the-badge)](#quick-start)
 [![License: MIT](https://img.shields.io/badge/License-MIT-f43f8e?style=for-the-badge)](./LICENSE)
 
 Inspired by Google DeepMind's **[Promptable Visual Perception with Nano Banana 3](https://aistudio.google.com/learn/visual-perception-with-nano-banana-3)**, **Banana3D Studio** turns any single 2D photograph + dense perception maps into a real-time interactive 3D G-Buffer playground — with **zero backend, zero npm build step, and 100% private client-side GPU rendering**.
 
-👉 **在线体验 / Live App:** **https://roc-dove.github.io/banana-3d-studio/**
+👉 **在线体验 / Live App:** **https://gogoalwang.github.io/banana-3d-studio/**
 
 ---
 
@@ -66,7 +66,7 @@ Open [Google AI Studio](https://aistudio.google.com/), upload your photo, select
 2. **Camera-Space 3D Surface Normals:**
    > `Generate a camera-space 3D surface normal map aligned 1:1 with every pixel (+x right, +y up, +z toward viewer; R=(1-nx)/2*255, G=(1+ny)/2*255, B=(1+nz)/2*255): camera-facing (+Z) is light blue (128,128,255), left (-X) is pinkish red (255,128,128), right (+X) is teal (0,128,128), up (+Y) is light green (128,255,128), down (-Y) is purple (128,0,128), stripping away lighting, shadows, and textures.`
 
-3. **Drag all 3 images into [Banana3D Studio](https://roc-dove.github.io/banana-3d-studio/)!**
+3. **Drag all 3 images into [Banana3D Studio](https://gogoalwang.github.io/banana-3d-studio/)!**
 
 ---
 
@@ -75,7 +75,7 @@ Open [Google AI Studio](https://aistudio.google.com/), upload your photo, select
 Zero `npm install`, zero build toolchain — pure ES modules + WebGL2:
 
 ```bash
-git clone https://github.com/Roc-Dove/banana-3d-studio.git
+git clone https://github.com/GoGoalWang/banana-3d-studio.git
 cd banana-3d-studio
 python3 -m http.server 4174
 # Open http://127.0.0.1:4174
